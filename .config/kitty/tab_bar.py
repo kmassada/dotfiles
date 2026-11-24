@@ -1,5 +1,6 @@
 import contextlib
 import socket
+import time
 from collections.abc import Sequence
 
 from kitty.boss import get_boss
@@ -14,6 +15,14 @@ from kitty.tab_bar import (
 from kitty.utils import color_as_int
 
 opts = get_options()
+_LOCAL_HOSTNAME = socket.gethostname().split(".")[0]
+_HOST_CACHE: dict[str, object] = {
+    "win_id": None,
+    "title": None,
+    "ts": 0.0,
+    "host": _LOCAL_HOSTNAME,
+}
+_HOST_CACHE_TTL_SEC = 0.5
 
 
 def extract_host_from_cmdline(cmdline: Sequence[str] | None) -> str | None:
@@ -91,11 +100,28 @@ def extract_host_from_cmdline(cmdline: Sequence[str] | None) -> str | None:
 
 
 def get_ssh_hostname() -> str:
-    """Attempt to extract current hostname from active window process or title."""
+    """Attempt to extract current hostname from active window process or title.
+
+    Caches process-table lookups briefly so high-frequency tab-bar drag redraws
+    do not repeatedly query child OS processes on every mouse-move event.
+    """
     with contextlib.suppress(Exception):
         boss = get_boss()
         if boss is not None and boss.active_window is not None:
             win = boss.active_window
+            win_id = getattr(win, "id", None)
+            title = win.title.strip() if getattr(win, "title", None) else ""
+            now = time.monotonic()
+
+            if (
+                win_id is not None
+                and _HOST_CACHE.get("win_id") == win_id
+                and _HOST_CACHE.get("title") == title
+                and (now - float(_HOST_CACHE.get("ts", 0.0))) < _HOST_CACHE_TTL_SEC
+            ):
+                return str(_HOST_CACHE["host"])
+
+            resolved: str | None = None
 
             # 1. Inspect active foreground processes for ssh / kitten ssh
             if hasattr(win, "child") and win.child is not None:
@@ -108,18 +134,25 @@ def get_ssh_hostname() -> str:
                     )
                     host = extract_host_from_cmdline(cmdline)
                     if host:
-                        return host
+                        resolved = host
+                        break
 
             # 2. Inspect active window title only when structured as user@host
-            title = win.title.strip() if win.title else ""
-            if title and "@" in title:
+            if not resolved and title and "@" in title:
                 host_part = title.split("@", 1)[1].strip()
                 cleaned = host_part.split(":")[0].split(".")[0].split()[0]
                 if cleaned:
-                    return cleaned
+                    resolved = cleaned
+
+            final_host = resolved or _LOCAL_HOSTNAME
+            _HOST_CACHE["win_id"] = win_id
+            _HOST_CACHE["title"] = title
+            _HOST_CACHE["ts"] = now
+            _HOST_CACHE["host"] = final_host
+            return final_host
 
     # Fallback to local machine hostname
-    return socket.gethostname().split(".")[0]
+    return _LOCAL_HOSTNAME
 
 
 def draw_tab(
@@ -143,7 +176,12 @@ def draw_tab(
 
     hostname = get_ssh_hostname() if is_last else ""
     chip_cells = (len(f" {hostname} ") + 1) if hostname else 0
-    trailing_cells = (2 if tab.is_active else 1) + chip_cells
+    if is_last and not extra_data.for_layout:
+        chip_start = max(0, screen.columns - chip_cells)
+        reserved_chip = max(0, (before + max_title_length) - chip_start)
+    else:
+        reserved_chip = chip_cells
+    trailing_cells = (2 if tab.is_active else 1) + reserved_chip
 
     # 1. Always draw the white separator between tabs
     if index > 1:
@@ -210,13 +248,18 @@ def draw_tab(
         if extra_data.for_layout:
             screen.cursor.x += chip_cells
         else:
-            draw_right_status(screen, draw_data, tab.is_active)
+            draw_right_status(
+                screen, draw_data, tab.is_active, hostname=hostname
+            )
 
     return end
 
 
 def draw_right_status(
-    screen: Screen, draw_data: DrawData, last_tab_is_active: bool
+    screen: Screen,
+    draw_data: DrawData,
+    last_tab_is_active: bool,
+    hostname: str | None = None,
 ) -> None:
     """Draw the hostname chip pinned to the right edge of the tab bar.
 
@@ -225,7 +268,8 @@ def draw_right_status(
     edge the chip rewinds over the tail of the last tab instead of vanishing.
     """
     inactive_bg = as_rgb(color_as_int(draw_data.inactive_bg))
-    hostname = get_ssh_hostname()
+    if hostname is None:
+        hostname = get_ssh_hostname()
 
     if not hostname:
         gap = screen.columns - screen.cursor.x
