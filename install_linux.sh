@@ -100,10 +100,6 @@ mkdir -p ~/bin
 TEMP_DIR=$(mktemp -d)
 cd "$TEMP_DIR" || exit 1
 
-# gemini-cli
-# Instructions: Depends on how it's distributed for Linux. Likely not in apt.
-echo "Manual installation needed for gemini-cli."
-
 # git-delta
 # Instructions: https://dandavison.github.io/delta/installation.html
 echo "Checking git-delta..."
