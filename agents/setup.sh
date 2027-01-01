@@ -201,7 +201,7 @@ if [ "$APPLY" = true ]; then
     fi
     log_success "Synchronized $RULE_COUNT rules into $RULES_DIR"
 
-    # Install MCP templates
+    # Install MCP templates and bundled local MCP servers
     MCP_COUNT=0
     if [ -d "$CACHE_DIR/mcp" ]; then
         for mcp_file in "$CACHE_DIR"/mcp/*.json; do
@@ -210,6 +210,13 @@ if [ "$APPLY" = true ]; then
                 rm -f "$MCP_DIR/$mcp_name"
                 cp "$mcp_file" "$MCP_DIR/$mcp_name"
                 MCP_COUNT=$((MCP_COUNT + 1))
+            fi
+        done
+        for mcp_subdir in "$CACHE_DIR"/mcp/*/; do
+            if [ -d "$mcp_subdir" ]; then
+                mcp_dir_name=$(basename "$mcp_subdir")
+                rm -rf "$MCP_DIR/$mcp_dir_name"
+                cp -R "$mcp_subdir" "$MCP_DIR/$mcp_dir_name"
             fi
         done
     fi
