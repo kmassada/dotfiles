@@ -19,10 +19,14 @@ brew "python@3.14"
 brew "csvtomd"
 # Modern diagram scripting language that turns text to diagrams
 brew "d2"
+# CLI for Doppler secrets management
+brew "doppler"
 # Select default apps for documents and URL schemes on macOS
 brew "duti"
 # Modern, maintained replacement for ls
 brew "eza"
+# CLI for interacting with the Cloudflare API
+brew "flarectl"
 # Command-line fuzzy finder written in Go
 brew "fzf"
 # Replace zsh completion selection menu with fzf
