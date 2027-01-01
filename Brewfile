@@ -61,8 +61,6 @@ brew "lima"
 brew "markdownlint-cli"
 # Ambitious Vim-fork focused on extensibility and agility
 brew "neovim"
-# Standard UNIX password manager using GPG (legacy fallback)
-brew "pass"
 # Pinentry dialog for GPG on macOS (Keychain integration)
 brew "pinentry-mac"
 # Tool for managing OCI containers and pods
