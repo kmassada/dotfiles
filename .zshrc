@@ -65,8 +65,13 @@ if [[ "$OS_NAME" == "Darwin" ]]; then
   export PODMAN_COMPOSE_PROVIDER_NO_MESSAGE=1
 elif [[ "$OS_NAME" == "Linux" ]]; then
   # Linux specific setup
-  GCLOUD_COMPLETION_PATH="/usr/share/google-cloud-sdk/completion.zsh.inc" # Common path, adjust if needed
-  GCLOUD_PATH_PATH="/usr/share/google-cloud-sdk/path.zsh.inc" # Common path, adjust if needed
+  if [[ -d "$HOME/bin/google-cloud-sdk" ]]; then
+    GCLOUD_COMPLETION_PATH="$HOME/bin/google-cloud-sdk/completion.zsh.inc"
+    GCLOUD_PATH_PATH="$HOME/bin/google-cloud-sdk/path.zsh.inc"
+  else
+    GCLOUD_COMPLETION_PATH="/usr/share/google-cloud-sdk/completion.zsh.inc"
+    GCLOUD_PATH_PATH="/usr/share/google-cloud-sdk/path.zsh.inc"
+  fi
   ZSH_COMPLETIONS_PATH="/usr/share/zsh/site-functions"
 
   # Oh My Zsh
@@ -324,11 +329,21 @@ bindkey -M vicmd '^x^e' edit-command-line
 bindkey -M viins '^x^e' edit-command-line
 export EDITOR='nvim'
 
+# Local user binaries and security wrappers take precedence
+export PATH="$HOME/.local/bin:$HOME/bin:$PATH"
+
 # Base Tools
 export FZF_DEFAULT_COMMAND="rg --files --hidden --ignore-file \"\$HOME/.rgignore\""
 export FZF_CTRL_T_COMMAND="$FZF_DEFAULT_COMMAND"
 
-source <(fzf --zsh)
+if command -v fzf >/dev/null 2>&1; then
+  if fzf --zsh >/dev/null 2>&1; then
+    source <(fzf --zsh)
+  else
+    [[ -f /usr/share/doc/fzf/examples/key-bindings.zsh ]] && source /usr/share/doc/fzf/examples/key-bindings.zsh
+    [[ -f /usr/share/doc/fzf/examples/completion.zsh ]] && source /usr/share/doc/fzf/examples/completion.zsh
+  fi
+fi
 
 # Force **+Tab to use the exact same rules
 _fzf_compgen_path() {
@@ -405,9 +420,6 @@ source $HOME/.zsh_aliases
 # Added by Antigravity
 
 export PATH="$HOME/.antigravity/antigravity/bin:$PATH"
-
-# Local user binaries and security wrappers take precedence
-export PATH="$HOME/.local/bin:$PATH"
 
 # Iterm integration
 #test -e "${HOME}/.iterm2_shell_integration.zsh" && source "${HOME}/.iterm2_shell_integration.zsh"

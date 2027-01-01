@@ -67,16 +67,15 @@ sudo apt-get install -y \
     eza \
     fido2-tools \
     libfido2-dev \
+    libxkbcommon-x11-0 \
     gnupg \
     pass \
     pinentry-curses \
     pinentry-gnome3 \
     kubectx \
-    fzf \
     gh \
     jq \
     yq \
-    kubectl \
     neovim \
     podman \
     ripgrep \
@@ -89,8 +88,8 @@ sudo apt-get install -y \
 # --- Packages requiring manual or different installation steps ---
 
 # Create local directory for Zsh settings
-mkdir -p ~/local
-touch ~/local/init.zsh
+mkdir -p ~/.local
+touch ~/.local/init.zsh
 
 
 # Create bin directory if it doesn't exist
@@ -99,6 +98,40 @@ mkdir -p ~/bin
 # Create a temporary directory for downloads
 TEMP_DIR=$(mktemp -d)
 cd "$TEMP_DIR" || exit 1
+
+# fzf (latest from GitHub releases; Ubuntu apt ships an older version without --zsh)
+# Instructions: https://github.com/junegunn/fzf#installation
+echo "Checking fzf..."
+LATEST_FZF_JSON=$(curl -s https://api.github.com/repos/junegunn/fzf/releases/latest)
+LATEST_FZF_TAG=$(echo "$LATEST_FZF_JSON" | jq -r .tag_name)
+
+if [ -z "$LATEST_FZF_TAG" ] || [ "$LATEST_FZF_TAG" == "null" ]; then
+    echo "Failed to fetch latest fzf tag. Manual installation may be required."
+else
+    LATEST_FZF_TAG_CMP=${LATEST_FZF_TAG#v}
+
+    if [ -f "$HOME/bin/fzf" ]; then
+        LOCAL_FZF_TAG=$("$HOME/bin/fzf" --version | awk '{print $1}')
+        LOCAL_FZF_TAG=${LOCAL_FZF_TAG#v}
+    else
+        LOCAL_FZF_TAG="none"
+    fi
+
+    if [ "$LOCAL_FZF_TAG" != "$LATEST_FZF_TAG_CMP" ]; then
+        echo "Updating fzf from $LOCAL_FZF_TAG to $LATEST_FZF_TAG_CMP..."
+        LATEST_FZF_URL=$(echo "$LATEST_FZF_JSON" | jq -r '.assets[] | select(.name | test("linux_amd64\\.tar\\.gz$")) | .browser_download_url')
+        if [ -n "$LATEST_FZF_URL" ] && [ "$LATEST_FZF_URL" != "null" ] && wget "$LATEST_FZF_URL" -O fzf.tar.gz; then
+            tar -xzf fzf.tar.gz
+            mv fzf ~/bin/fzf
+            chmod +x ~/bin/fzf
+            echo "fzf updated successfully."
+        else
+            echo "Failed to download fzf."
+        fi
+    else
+        echo "fzf is up to date ($LOCAL_FZF_TAG)."
+    fi
+fi
 
 # git-delta
 # Instructions: https://dandavison.github.io/delta/installation.html
@@ -287,6 +320,27 @@ else
     echo "passage is already installed."
 fi
 
+# kitty (latest Linux binary from official installer)
+# Instructions: https://sw.kovidgoyal.net/kitty/binary/
+echo "Checking kitty..."
+if [ ! -x "$HOME/.local/kitty.app/bin/kitty" ]; then
+    echo "Installing kitty..."
+    if curl -sSL https://sw.kovidgoyal.net/kitty/installer.sh | sh /dev/stdin launch=n; then
+        mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications"
+        ln -sf "$HOME/.local/kitty.app/bin/kitty" "$HOME/.local/bin/kitty"
+        ln -sf "$HOME/.local/kitty.app/bin/kitten" "$HOME/.local/bin/kitten"
+        cp "$HOME/.local/kitty.app/share/applications/kitty.desktop" "$HOME/.local/share/applications/" 2>/dev/null || true
+        cp "$HOME/.local/kitty.app/share/applications/kitty-open.desktop" "$HOME/.local/share/applications/" 2>/dev/null || true
+        sed -i "s|Icon=kitty|Icon=$HOME/.local/kitty.app/share/icons/hicolor/256x256/apps/kitty.png|g" "$HOME/.local/share/applications"/kitty*.desktop 2>/dev/null || true
+        sed -i "s|Exec=kitty|Exec=$HOME/.local/kitty.app/bin/kitty|g" "$HOME/.local/share/applications"/kitty*.desktop 2>/dev/null || true
+        echo "kitty installed successfully."
+    else
+        echo "Failed to install kitty."
+    fi
+else
+    echo "kitty is already installed ($("$HOME/.local/kitty.app/bin/kitty" --version))."
+fi
+
 # lima (Linux VMs on macOS - Not applicable for Linux hosts)
 echo "Skipping lima - Not applicable for Linux hosts."
 
@@ -350,10 +404,10 @@ if [ ! -d "$HOME/bin/google-cloud-sdk" ]; then
     fi
 fi
 
-# 3. Ensure gke-gcloud-auth-plugin is installed in the SDK
+# 3. Ensure kubectl and gke-gcloud-auth-plugin are installed in the SDK
 if [ -d "$HOME/bin/google-cloud-sdk" ]; then
-    echo "Ensuring gke-gcloud-auth-plugin is installed..."
-    "$HOME/bin/google-cloud-sdk/bin/gcloud" components install gke-gcloud-auth-plugin --quiet
+    echo "Ensuring kubectl and gke-gcloud-auth-plugin are installed..."
+    "$HOME/bin/google-cloud-sdk/bin/gcloud" components install kubectl gke-gcloud-auth-plugin --quiet
 fi
 
 # VSCode Extensions - Install via VSCode UI or code command
