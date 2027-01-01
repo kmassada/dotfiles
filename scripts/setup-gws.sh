@@ -126,13 +126,21 @@ while [[ $# -gt 0 ]]; do
 done
 
 # ------------------------------------------------------------------------------
-# Vault Helpers (cred CLI primary, pass fallback)
+# Vault Helpers (cred CLI primary, passage and pass fallbacks)
 # ------------------------------------------------------------------------------
 get_secret() {
     local key="$1" # e.g. gws/client_id
     if command -v cred &>/dev/null; then
         local val
         val="$(cred get "$key" 2>/dev/null || true)"
+        if [[ -n "$val" ]]; then
+            printf '%s' "$val"
+            return 0
+        fi
+    fi
+    if command -v passage &>/dev/null; then
+        local val
+        val="$(passage show "ai-agents/$key" 2>/dev/null | head -n 1 || true)"
         if [[ -n "$val" ]]; then
             printf '%s' "$val"
             return 0
@@ -165,6 +173,8 @@ store_secret() {
     [[ -z "$val" ]] && return 0
     if command -v cred &>/dev/null; then
         printf '%s' "$val" | cred set "$key" &>/dev/null || true
+    elif command -v passage &>/dev/null; then
+        printf '%s\n' "$val" | passage insert -f -m "ai-agents/$key" &>/dev/null || true
     elif command -v pass &>/dev/null; then
         printf '%s\n' "$val" | pass insert -f -m "ai-agents/$key" &>/dev/null || true
     fi
@@ -271,16 +281,18 @@ def store_in_vault(key: str, value: str) -> bool:
         )
         if res.returncode == 0:
             return True
-    if shutil.which("pass"):
-        res = subprocess.run(
-            ["pass", "insert", "-f", "-m", f"ai-agents/{key}"],
-            input=f"{value}\n",
-            text=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-        return res.returncode == 0
+    for binary in ("passage", "pass"):
+        if shutil.which(binary):
+            res = subprocess.run(
+                [binary, "insert", "-f", "-m", f"ai-agents/{key}"],
+                input=f"{value}\n",
+                text=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            if res.returncode == 0:
+                return True
     return False
 
 def get_from_vault(key: str) -> str:
@@ -293,15 +305,16 @@ def get_from_vault(key: str) -> str:
         )
         if res.returncode == 0 and res.stdout.strip():
             return res.stdout.strip()
-    if shutil.which("pass"):
-        res = subprocess.run(
-            ["pass", "show", f"ai-agents/{key}"],
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        if res.returncode == 0 and res.stdout.strip():
-            return res.stdout.splitlines()[0].strip()
+    for binary in ("passage", "pass"):
+        if shutil.which(binary):
+            res = subprocess.run(
+                [binary, "show", f"ai-agents/{key}"],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                return res.stdout.splitlines()[0].strip()
     return ""
 
 cid = ""

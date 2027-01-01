@@ -104,6 +104,18 @@ get_active_token() {
         fi
     fi
 
+    # 4. Direct passage / pass fallback
+    for bin in passage pass; do
+        if command -v "$bin" &>/dev/null; then
+            local val
+            val="$("$bin" show ai-agents/slack/bot_token 2>/dev/null | head -n 1 || true)"
+            if [[ -n "$val" ]]; then
+                echo "$val"
+                return 0
+            fi
+        fi
+    done
+
     echo ""
 }
 
