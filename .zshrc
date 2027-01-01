@@ -433,3 +433,6 @@ if [ -d "$HOME/.local" ]; then
     fi
   done
 fi
+
+# Antigravity IDE CLI
+[[ -d "$HOME/.antigravity-ide/antigravity-ide/bin" ]] && export PATH="$HOME/.antigravity-ide/antigravity-ide/bin:$PATH"
