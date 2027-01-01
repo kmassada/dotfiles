@@ -134,6 +134,8 @@ cask "slack"
 cask "sonos"
 # Music streaming service
 cask "spotify"
+# Mesh VPN based on WireGuard
+cask "tailscale-app"
 # Open-source code editor
 cask "visual-studio-code"
 # Multimedia player
