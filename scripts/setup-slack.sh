@@ -194,7 +194,7 @@ audit_slack() {
     elif command -v bws &>/dev/null; then
         bw_status="${YELLOW}bws installed (Needs BWS_ACCESS_TOKEN in machine.env)${RESET}"
     elif command -v bw &>/dev/null; then
-        if bw status 2>/dev/null | grep -q "unlocked"; then
+        if grep -q "unlocked" <<< "$(bw status 2>/dev/null || true)"; then
             bw_status="${GREEN}Bitwarden CLI (Unlocked)${RESET}"
         else
             bw_status="${YELLOW}Bitwarden CLI (Locked / Session Needed)${RESET}"
@@ -330,6 +330,13 @@ apply_slack() {
         echo "$team_name" | pass insert -f -m ai-agents/slack/workspace_name &>/dev/null || true
         echo "$team_url"  | pass insert -f -m ai-agents/slack/workspace_url &>/dev/null || true
         log_success "Synced credentials to password store (ai-agents/slack)"
+    fi
+
+    # 2. Inject into macOS launchctl (in-memory only, zero disk files)
+    if command -v launchctl &>/dev/null && [[ -n "$token" && -n "$team_id" ]]; then
+        launchctl setenv SLACK_BOT_TOKEN "$token"
+        launchctl setenv SLACK_TEAM_ID "$team_id"
+        log_success "Injected SLACK_BOT_TOKEN and SLACK_TEAM_ID into macOS launchctl"
     fi
 
     # 3. Ensure ~/.gemini/config/mcp_config.json has Slack MCP configured
