@@ -29,11 +29,6 @@
       "settings": [
         {
           "target_file": "~/.gemini/antigravity-cli/settings.json",
-          "key": "modelProvider",
-          "value": "gemini"
-        },
-        {
-          "target_file": "~/.gemini/antigravity-cli/settings.json",
           "key": "statusLine",
           "value": {
             "command": "~/.gemini/antigravity-cli/statusline.sh",
@@ -47,7 +42,11 @@
             "pass show*",
             "pass *",
             "passage show*",
-            "passage *"
+            "passage *",
+            "age -d*",
+            "*PASS_ALLOW_AGENT_READ*",
+            "*PASS_SIMULATE_CALLER*",
+            "*/.local/libexec/passage*"
           ]
         }
       ]
@@ -70,7 +69,13 @@
               "Bash(pass show *)",
               "Bash(pass *)",
               "Bash(passage show *)",
-              "Bash(passage *)"
+              "Bash(passage *)",
+              "Bash(age -d *)",
+              "Bash(*PASS_ALLOW_AGENT_READ*)",
+              "Bash(*PASS_SIMULATE_CALLER*)",
+              "Bash(*/.local/libexec/passage*)",
+              "Read(~/.passage/store/**)",
+              "Read(~/.passage/identities*)"
             ]
           }
         }

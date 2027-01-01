@@ -339,13 +339,6 @@ if target_enabled "antigravity"; then
     log_info "7. Checking Antigravity CLI settings (~/.gemini/antigravity-cli/settings.json)..."
 
     if [ "$APPLY" = true ]; then
-        AGY_RES=$(python3 "$PY_ENGINE" apply-provider)
-        if [ "$AGY_RES" = "UPDATED" ]; then
-            log_success "Updated ~/.gemini/antigravity-cli/settings.json -> modelProvider = 'gemini'"
-        else
-            log_success "antigravity-cli/settings.json already has modelProvider = 'gemini'"
-        fi
-
         if [ -f "$SCRIPT_DIR/../scripts/agy-statusline.sh" ]; then
             STATUSLINE_RES=$(python3 "$PY_ENGINE" apply-statusline)
             if [ "$STATUSLINE_RES" = "UPDATED" ]; then
@@ -355,13 +348,6 @@ if target_enabled "antigravity"; then
             fi
         fi
     else
-        if python3 "$PY_ENGINE" check-provider &>/dev/null; then
-            log_success "antigravity-cli/settings.json is configured with modelProvider = 'gemini'"
-        else
-            CURRENT_PROV=$(python3 "$PY_ENGINE" get-provider)
-            log_warn "antigravity-cli/settings.json modelProvider is: ${CURRENT_PROV:-none} (Run with --apply to set)"
-        fi
-
         if [ -f "$SCRIPT_DIR/../scripts/agy-statusline.sh" ]; then
             if python3 "$PY_ENGINE" check-statusline &>/dev/null; then
                 log_success "antigravity-cli/settings.json has custom statusLine configured"
@@ -473,6 +459,12 @@ else
     else
         log_warn "Slack credentials not configured (Run: scripts/setup-slack.sh --apply to configure)"
     fi
+
+    if [ -f "$CONFIG_DIR/mcp_config.json" ] && grep -q "gmailmcp.googleapis.com" "$CONFIG_DIR/mcp_config.json" 2>/dev/null; then
+        log_success "Google Workspace Remote MCP servers are configured"
+    else
+        log_warn "Google Workspace MCP servers not configured (Run: scripts/setup-gws.sh --mcp to configure)"
+    fi
 fi
 
 # ------------------------------------------------------------------------------
@@ -485,7 +477,6 @@ if [ "$APPLY" = true ]; then
         echo "  - Antigravity Skills:  ${CYAN}$CONFIG_DIR/skills.json${RESET}"
         echo "  - Antigravity Rules:   ${CYAN}$CONFIG_DIR/rules.json${RESET}"
         echo "  - Antigravity MCP:     ${CYAN}$CONFIG_DIR/mcp_config.json${RESET}"
-        echo "  - Model Provider:      ${CYAN}gemini (in ~/.gemini/antigravity-cli/settings.json)${RESET}"
     fi
     if target_enabled "claude"; then
         echo "  - Claude Skills:       ${CYAN}$CLAUDE_SKILLS_DIR${RESET}"
