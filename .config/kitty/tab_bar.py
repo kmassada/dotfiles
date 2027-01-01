@@ -1,20 +1,28 @@
+"""Modernized charcoal Kitty tab bar with glowing '>' chevrons and dimmed inactive tabs."""
+
+from __future__ import annotations
+
 import contextlib
+import re
 import socket
 import time
 from collections.abc import Sequence
 
 from kitty.boss import get_boss
-from kitty.fast_data_types import Screen, get_options
+from kitty.fast_data_types import Screen
 from kitty.tab_bar import (
     DrawData,
     ExtraData,
     TabBarData,
     as_rgb,
-    draw_title,
 )
 from kitty.utils import color_as_int
 
-opts = get_options()
+try:
+    from kitty.fast_data_types import wcswidth as _kitty_wcswidth
+except ImportError:  # pragma: no cover - unit tests mocking kitty.fast_data_types
+    _kitty_wcswidth = None
+
 _LOCAL_HOSTNAME = socket.gethostname().split(".")[0]
 _HOST_CACHE: dict[str, object] = {
     "win_id": None,
@@ -24,13 +32,108 @@ _HOST_CACHE: dict[str, object] = {
 }
 _HOST_CACHE_TTL_SEC = 0.5
 
+# Palette tokens: high-contrast bright green highlight on neutral charcoal
+_CHEVRON_DIM = as_rgb(0x3B3D40)
+_ACTIVE_CHEVRON = as_rgb(0xA8E0B7)
+_BELL_CHEVRON = as_rgb(0xE0A364)
+
+_ACTIVE_HOST = as_rgb(0xFFFFFF)
+_ACTIVE_CTX = as_rgb(0xC9F0D3)
+_ACTIVE_DOT = as_rgb(0x7DB88E)
+
+_INACTIVE_HOST = as_rgb(0x6B6D70)
+_INACTIVE_CTX = as_rgb(0x4D4F52)
+_INACTIVE_DOT = as_rgb(0x3F4144)
+_INACTIVE_DIAMOND = as_rgb(0x57595C)
+
+_BELL_GLYPH = as_rgb(0xE0A364)
+_BELL_HOST = as_rgb(0xEFE3D3)
+_BELL_CTX = as_rgb(0xC9AD88)
+_ACTIVITY_GLYPH = as_rgb(0x79ABE0)
+
+_CHIP_LOCAL_FG = as_rgb(0x909396)
+_CHIP_LOCAL_ACCENT = as_rgb(0x5D6063)
+_CHIP_REMOTE_FG = as_rgb(0xF2F5F3)
+
+_MINERAL_COLORS: dict[str, int] = {
+    "chaldecony": 0xA7C5E8,
+    "chert": 0xE0A364,
+    "chrysocolla": 0x84C7D0,
+    "chrysoprase": 0x88C097,
+}
+
+_PLAIN_SSH_RE = re.compile(r"^[^@\s]+@([A-Za-z0-9._-]+):(.*)$")
+_AGENT_WIN_RE = re.compile(r"^(?:jetski|agy|antigravity):(.*)$")
+_SHELL_CMDS = {"zsh", "bash", "sh", "fish"}
+
+
+def _cell_width(text: str) -> int:
+    """Measure terminal display width in cells, falling back to len in mocks."""
+    if _kitty_wcswidth is not None:
+        w = _kitty_wcswidth(text)
+        if isinstance(w, int) and w >= 0:
+            return w
+    return len(text)
+
+
+def simplify_tab_title(raw_title: str) -> tuple[str | None, str]:
+    """Parse tmux, SSH, and agent window titles into clean (host, context) pairs."""
+    title = (raw_title or "").strip()
+    if not title:
+        return (None, "~")
+
+    if " | " in title:
+        left, right = title.split(" | ", 1)
+        host = left.split("@")[-1].split(".")[0].strip() or None
+
+        sess = ""
+        rest = right.strip()
+        if ": " in rest:
+            candidate_sess, after_sess = rest.split(": ", 1)
+            if " " not in candidate_sess:
+                sess = candidate_sess.strip()
+                rest = after_sess.strip()
+
+        win = rest
+        cmd = ""
+        if " - " in rest:
+            win, cmd = rest.rsplit(" - ", 1)
+            win = win.strip()
+            cmd = cmd.strip()
+
+        sess_prefix = f"{sess}/" if sess and not sess.isdigit() else ""
+
+        agent_match = _AGENT_WIN_RE.match(win)
+        if agent_match:
+            ws = agent_match.group(1).strip()
+            ctx = f"{sess_prefix}{ws}" if ws else f"{sess_prefix}{win}"
+            return (host, ctx)
+
+        if cmd in _SHELL_CMDS and win:
+            return (host, f"{sess_prefix}{win}")
+        if not win or win == cmd:
+            return (host, f"{sess_prefix}{cmd or win}")
+        if win in ("~", "zsh", "bash") and cmd:
+            return (host, f"{sess_prefix}{cmd}")
+        return (host, f"{sess_prefix}{win}")
+
+    ssh_match = _PLAIN_SSH_RE.match(title)
+    if ssh_match:
+        host = ssh_match.group(1).split(".")[0]
+        path = ssh_match.group(2).strip() or "~"
+        return (host, path)
+
+    if title.startswith("Jetski [jetski] "):
+        return (None, "jetski · " + title[len("Jetski [jetski] ") :].strip())
+
+    return (None, title)
+
 
 def extract_host_from_cmdline(cmdline: Sequence[str] | None) -> str | None:
     """Extract destination host from an SSH or kitten ssh process command line."""
     if not cmdline:
         return None
 
-    # 1. First scan for an ssh or kitten invocation
     ssh_idx = -1
     for idx, arg in enumerate(cmdline):
         if arg in ("ssh", "kitten") or arg.endswith(("/ssh", "/kitten")):
@@ -42,7 +145,6 @@ def extract_host_from_cmdline(cmdline: Sequence[str] | None) -> str | None:
 
     sub_cmdline = cmdline[ssh_idx + 1 :]
 
-    # 2. Check for '--' delimiter occurring after ssh invocation
     if "--" in sub_cmdline:
         dash_idx = sub_cmdline.index("--")
         if dash_idx + 1 < len(sub_cmdline):
@@ -54,7 +156,6 @@ def extract_host_from_cmdline(cmdline: Sequence[str] | None) -> str | None:
             ):
                 return candidate.split("@")[-1].split(":")[0].split(".")[0]
 
-    # 3. Complete set of OpenSSH argument-taking short and long options
     flags_with_val = {
         "-b",
         "-c",
@@ -123,7 +224,6 @@ def get_ssh_hostname() -> str:
 
             resolved: str | None = None
 
-            # 1. Inspect active foreground processes for ssh / kitten ssh
             if hasattr(win, "child") and win.child is not None:
                 fg_procs = getattr(win.child, "foreground_processes", []) or []
                 for proc in fg_procs:
@@ -137,7 +237,6 @@ def get_ssh_hostname() -> str:
                         resolved = host
                         break
 
-            # 2. Inspect active window title only when structured as user@host
             if not resolved and title and "@" in title:
                 host_part = title.split("@", 1)[1].strip()
                 cleaned = host_part.split(":")[0].split(".")[0].split()[0]
@@ -151,8 +250,53 @@ def get_ssh_hostname() -> str:
             _HOST_CACHE["host"] = final_host
             return final_host
 
-    # Fallback to local machine hostname
     return _LOCAL_HOSTNAME
+
+
+def _is_real_bool_attr(obj: object, attr: str) -> bool:
+    """Read a boolean attribute safely even when mocked in unit tests."""
+    val = getattr(obj, attr, None)
+    return isinstance(val, bool) and val
+
+
+def _draw_spans_clipped(
+    screen: Screen,
+    spans: Sequence[tuple[str, int, bool]],
+    max_cells: int,
+) -> None:
+    """Draw colored (text, fg, bold) spans within max_cells, appending '…' on clip."""
+    if max_cells <= 0:
+        return
+    total_width = sum(_cell_width(text) for text, _, _ in spans)
+    if total_width <= max_cells:
+        for text, fg, bold in spans:
+            if not text:
+                continue
+            screen.cursor.fg = fg
+            screen.cursor.bold = bold
+            screen.draw(text)
+        screen.cursor.bold = False
+        return
+
+    remaining = max_cells - 1
+    last_fg = spans[0][1] if spans else screen.cursor.fg
+    for text, fg, bold in spans:
+        if not text:
+            continue
+        last_fg = fg
+        screen.cursor.fg = fg
+        screen.cursor.bold = bold
+        for ch in text:
+            w = _cell_width(ch)
+            if w > remaining:
+                screen.cursor.fg = last_fg
+                screen.cursor.bold = False
+                screen.draw("…")
+                return
+            screen.draw(ch)
+            remaining -= w
+    screen.cursor.bold = False
+    screen.draw("…")
 
 
 def draw_tab(
@@ -165,91 +309,127 @@ def draw_tab(
     is_last: bool,
     extra_data: ExtraData,
 ) -> int:
-    """Draw a single tab with powerline styling and bounded title length."""
-    # Colors
-    active_bg = as_rgb(color_as_int(draw_data.active_bg))
-    active_fg = as_rgb(color_as_int(draw_data.active_fg))
-    inactive_fg = as_rgb(color_as_int(draw_data.inactive_fg))
-    inactive_bg = as_rgb(color_as_int(draw_data.inactive_bg))
-    white = as_rgb(color_as_int(opts.color15))
-    lighter_gray = as_rgb(0x3A3A3A)
+    """Draw dimmed inactive tabs vs bright glowing '>' active tab."""
+    body_bg = as_rgb(color_as_int(draw_data.inactive_bg))
+
+    has_bell = bool(getattr(tab, "needs_attention", False))
+    has_activity = bool(getattr(tab, "has_activity_since_last_focus", False))
+
+    prev_tab = None if index == 1 else getattr(extra_data, "prev_tab", None)
+    prev_active = (
+        _is_real_bool_attr(prev_tab, "is_active") if prev_tab is not None else False
+    )
+    prev_bell = (
+        _is_real_bool_attr(prev_tab, "needs_attention")
+        if prev_tab is not None
+        else False
+    )
 
     hostname = get_ssh_hostname() if is_last else ""
-    chip_cells = (len(f" {hostname} ") + 1) if hostname else 0
+    chip_cells = (_cell_width(f" ◆ {hostname} ") + 1) if hostname else 0
     if is_last and not extra_data.for_layout:
         chip_start = max(0, screen.columns - chip_cells)
         reserved_chip = max(0, (before + max_title_length) - chip_start)
     else:
         reserved_chip = chip_cells
-    trailing_cells = (2 if tab.is_active else 1) + reserved_chip
 
-    # 1. Always draw the white separator between tabs
-    if index > 1:
-        screen.cursor.fg = white
-        screen.cursor.bg = inactive_bg
-        screen.draw("  ")
+    suffix_span: tuple[str, int] | None = None
+    if has_bell:
+        raw_bell = getattr(draw_data, "bell_on_tab", None)
+        bell_sym = (
+            raw_bell.strip() if isinstance(raw_bell, str) and raw_bell.strip() else "󰂞"
+        )
+        suffix_span = (f" {bell_sym}", _BELL_GLYPH)
+    elif has_activity:
+        raw_act = getattr(draw_data, "tab_activity_symbol", None)
+        act_sym = raw_act.strip() if isinstance(raw_act, str) else ""
+        if act_sym:
+            suffix_span = (f" {act_sym}", _ACTIVITY_GLYPH)
+
+    suffix_cells = _cell_width(suffix_span[0]) if suffix_span else 0
+    trailing_cells = 1 + suffix_cells + reserved_chip
+
+    screen.cursor.bold = False
+    screen.cursor.bg = body_bg
+
+    if index == 1:
+        screen.cursor.fg = _ACTIVE_HOST if tab.is_active else _INACTIVE_HOST
+        screen.draw("  ")
+    else:
+        if tab.is_active or prev_active:
+            chev_fg = _ACTIVE_CHEVRON
+        elif has_bell or prev_bell:
+            chev_fg = _BELL_CHEVRON
+        else:
+            chev_fg = _CHEVRON_DIM
+        screen.cursor.fg = chev_fg
+        screen.draw(" ")
+
+    # Multi-tone content spans: [◆ host] [ · ctx] (bell/activity renders on right)
+    spans: list[tuple[str, int, bool]] = []
 
     if tab.is_active:
-        if index == 1:
-            screen.cursor.fg = active_bg
-            screen.cursor.bg = active_bg
-            screen.draw("")
-        else:
-            # Active Tab Head: Grey wedge on Green background
-            screen.cursor.fg = inactive_bg
-            screen.cursor.bg = active_bg
-            screen.draw("")
-
-        # Body
-        screen.cursor.fg = active_fg
-        screen.cursor.bg = active_bg
-        screen.draw(" ")
-        title_start = screen.cursor.x
-        draw_title(draw_data, screen, tab, index, max_title_length=max_title_length)
-        # Kitty's draw_title only exposes max_title_length to the template and does
-        # not clip single-line titles; rewind the cursor like draw_tab_with_powerline.
-        extra = screen.cursor.x + trailing_cells - before - max_title_length
-        if extra > 0 and screen.cursor.x > title_start:
-            screen.cursor.x = max(title_start, screen.cursor.x - extra - 1)
-            screen.draw("…")
-        screen.draw(" ")
-
-        # Active Tab Tail: Green wedge on Grey background
-        screen.cursor.fg = active_bg
-        screen.cursor.bg = inactive_bg
-        screen.draw("")
+        host_fg, dot_fg, ctx_fg = _ACTIVE_HOST, _ACTIVE_DOT, _ACTIVE_CTX
+    elif has_bell:
+        host_fg, dot_fg, ctx_fg = _BELL_HOST, _BELL_GLYPH, _BELL_CTX
     else:
-        if index == 1:
-            screen.cursor.fg = lighter_gray
-            screen.cursor.bg = inactive_bg
-            screen.draw("")
+        host_fg, dot_fg, ctx_fg = _INACTIVE_HOST, _INACTIVE_DOT, _INACTIVE_CTX
 
-        # Body
-        screen.cursor.bg = inactive_bg
-        screen.cursor.fg = inactive_fg
-        screen.draw(" ")
-        title_start = screen.cursor.x
-        draw_title(draw_data, screen, tab, index, max_title_length=max_title_length)
-        extra = screen.cursor.x + trailing_cells - before - max_title_length
-        if extra > 0 and screen.cursor.x > title_start:
-            screen.cursor.x = max(title_start, screen.cursor.x - extra - 1)
-            screen.draw("…")
-        screen.draw(" ")
+    host, ctx = simplify_tab_title(getattr(tab, "title", ""))
+    if host:
+        if tab.is_active:
+            mineral = as_rgb(_MINERAL_COLORS.get(host, 0x84C7D0))
+        elif has_bell:
+            mineral = _BELL_GLYPH
+        else:
+            mineral = _INACTIVE_DIAMOND
+        spans.append(("◆ ", mineral, False))
+        spans.append((host, host_fg, tab.is_active))
+        if ctx:
+            spans.append((" · ", dot_fg, False))
+            spans.append((ctx, ctx_fg, False))
+    else:
+        if " · " in ctx:
+            lead, tail = ctx.split(" · ", 1)
+            spans.append((lead, host_fg, tab.is_active))
+            spans.append((" · ", dot_fg, False))
+            spans.append((tail, ctx_fg, False))
+        else:
+            spans.append((ctx, host_fg, tab.is_active))
 
-    # Save the cursor position for the end of the tab's clickable area
+    budget = max(0, (before + max_title_length) - screen.cursor.x - trailing_cells)
+    screen.cursor.bg = body_bg
+    _draw_spans_clipped(screen, spans, budget)
+
+    if (
+        suffix_span is not None
+        and (before + max_title_length - screen.cursor.x) >= 1 + suffix_cells
+    ):
+        screen.cursor.bg = body_bg
+        screen.cursor.bold = False
+        screen.cursor.fg = suffix_span[1]
+        screen.draw(suffix_span[0])
+
+    screen.cursor.bg = body_bg
+    screen.cursor.bold = False
+    screen.draw(" ")
+
     end = screen.cursor.x
 
     if is_last:
-        # Kitty's layout pass (extra_data.for_layout) measures each tab's ideal
-        # width from screen.cursor.x after draw_tab returns. Running draw_right_status
-        # during layout fills to screen.columns and tricks Kitty into thinking the
-        # last tab wants the full window width, which triggers Kitty's red ' …'
-        # overflow cutoff whenever the last tab is selected.
         if extra_data.for_layout:
             screen.cursor.x += chip_cells
         else:
+            end_chev = (
+                _ACTIVE_CHEVRON
+                if tab.is_active
+                else (_BELL_CHEVRON if has_bell else _CHEVRON_DIM)
+            )
             draw_right_status(
-                screen, draw_data, tab.is_active, hostname=hostname
+                screen,
+                draw_data,
+                end_chevron_fg=end_chev,
+                hostname=hostname,
             )
 
     return end
@@ -258,65 +438,65 @@ def draw_tab(
 def draw_right_status(
     screen: Screen,
     draw_data: DrawData,
-    last_tab_is_active: bool,
+    last_tab_is_active: bool = False,
+    end_chevron_fg: int | None = None,
     hostname: str | None = None,
 ) -> None:
-    """Draw the hostname chip pinned to the right edge of the tab bar.
-
-    The chip is positioned from the right edge rather than appended after the
-    last tab, so a crowded bar can no longer drop it: once the tabs reach the
-    edge the chip rewinds over the tail of the last tab instead of vanishing.
-    """
-    inactive_bg = as_rgb(color_as_int(draw_data.inactive_bg))
+    """Close the last tab with '' and pin a glowing '< ◆ host' chip on the right."""
+    bar_bg = as_rgb(color_as_int(draw_data.inactive_bg))
+    if end_chevron_fg is None:
+        end_chevron_fg = _ACTIVE_CHEVRON if last_tab_is_active else _CHEVRON_DIM
     if hostname is None:
         hostname = get_ssh_hostname()
 
     if not hostname:
         gap = screen.columns - screen.cursor.x
         if gap > 0:
-            screen.cursor.bg = inactive_bg
-            screen.draw(" " * gap)
+            screen.cursor.fg = end_chevron_fg
+            screen.cursor.bg = bar_bg
+            screen.draw("" + " " * (gap - 1))
         return
 
-    separator = "\ue0b2"
-    status_text = f" {hostname} "
-    cells_needed = len(status_text) + 1
+    status_text = f" ◆ {hostname} "
+    cells_needed = _cell_width(status_text) + 1
     start = screen.columns - cells_needed
 
     if start < 0:
-        # Bar is narrower than the chip itself. Paint what is left so window
-        # background transparency cannot bleed through into the bar.
         remaining = screen.columns - screen.cursor.x
         if remaining > 0:
-            screen.cursor.bg = inactive_bg
+            screen.cursor.bg = bar_bg
             screen.draw(" " * remaining)
         return
 
     if screen.cursor.x < start:
-        # Room to spare: run the ribbon up to where the chip begins.
-        screen.cursor.bg = inactive_bg
-        screen.draw(" " * (start - screen.cursor.x))
-        behind = inactive_bg
+        gap = start - screen.cursor.x
+        screen.cursor.fg = end_chevron_fg
+        screen.cursor.bg = bar_bg
+        screen.draw("" + " " * (gap - 1))
     else:
-        # Bar is full: rewind over the tail of the last tab. The separator has
-        # to sit on that tab's colour, not the ribbon's, or it leaves a notch.
-        behind = (
-            as_rgb(color_as_int(draw_data.active_bg))
-            if last_tab_is_active
-            else inactive_bg
-        )
         screen.cursor.x = start
 
-    # Use color5 (purple) for the hostname chip to distinguish it from the active tab
-    fg = as_rgb(color_as_int(draw_data.active_fg))
-    bg = as_rgb(color_as_int(opts.color5))
+    is_remote = hostname != _LOCAL_HOSTNAME
+    if is_remote:
+        mineral = as_rgb(_MINERAL_COLORS.get(hostname, 0x84C7D0))
+        accent = mineral
+        chip_fg = _CHIP_REMOTE_FG
+    else:
+        mineral = _CHIP_LOCAL_FG
+        accent = _CHIP_LOCAL_ACCENT
+        chip_fg = _CHIP_LOCAL_FG
 
-    # Draw left-pointing powerline separator
-    screen.cursor.fg = bg
-    screen.cursor.bg = behind
-    screen.draw(separator)
+    screen.cursor.bold = False
+    screen.cursor.fg = accent
+    screen.cursor.bg = bar_bg
+    screen.draw("")
 
-    # Draw the hostname text
-    screen.cursor.fg = fg
-    screen.cursor.bg = bg
-    screen.draw(status_text)
+    screen.cursor.fg = mineral
+    screen.cursor.bg = bar_bg
+    screen.draw(" ◆ ")
+
+    screen.cursor.fg = chip_fg
+    screen.cursor.bg = bar_bg
+    screen.cursor.bold = is_remote
+    screen.draw(f"{hostname} ")
+    screen.cursor.bold = False
