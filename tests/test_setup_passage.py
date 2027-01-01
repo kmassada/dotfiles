@@ -11,6 +11,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -94,6 +95,10 @@ class TestSetupPassage(unittest.TestCase):
         self.assertEqual(res.returncode, 0)
         self.assertIn("Passage Vault & Hardware Key Audit", res.stdout)
 
+    @unittest.skipUnless(
+        sys.platform == "darwin",
+        "Touch ID / Secure Enclave enrollment is macOS-only",
+    )
     def test_apply_touch_id_enrollment_creates_identity_and_recipients(self) -> None:
         """Verify that running --apply on macOS enrolls Touch ID automatically."""
         res = subprocess.run(
