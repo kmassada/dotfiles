@@ -300,7 +300,8 @@ def get_from_vault(key: str) -> str:
         res = subprocess.run(
             ["cred", "get", key],
             text=True,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             check=False,
         )
         if res.returncode == 0 and res.stdout.strip():
@@ -310,7 +311,7 @@ def get_from_vault(key: str) -> str:
             res = subprocess.run(
                 [binary, "show", f"ai-agents/{key}"],
                 text=True,
-                capture_output=True,
+                stdout=subprocess.PIPE,
                 check=False,
             )
             if res.returncode == 0 and res.stdout.strip():
