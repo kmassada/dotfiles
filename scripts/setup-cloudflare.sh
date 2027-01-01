@@ -295,17 +295,18 @@ audit_cloudflare() {
     fi
     printf "%-26s: %b\n" "Credential CLI (cred)" "$cred_status"
 
-    # Check Password Store (pass)
-    local pass_status="${RED}Not Installed${RESET}"
-    if command -v pass &>/dev/null; then
-        local pass_dir="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
-        if [[ -f "$pass_dir/ai-agents/cloudflare/api_token.gpg" ]]; then
-            pass_status="${GREEN}Populated (ai-agents/cloudflare)${RESET}"
-        else
-            pass_status="${YELLOW}Installed (ai-agents/cloudflare not set)${RESET}"
-        fi
+    # Check Passage / Pass Vault
+    local vault_status="${RED}Not Installed${RESET}"
+    local passage_dir="${PASSAGE_DIR:-$HOME/.passage/store}"
+    local pass_dir="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
+    if [[ -f "$passage_dir/ai-agents/cloudflare/api_token.age" ]]; then
+        vault_status="${GREEN}Populated via passage (ai-agents/cloudflare)${RESET}"
+    elif [[ -f "$pass_dir/ai-agents/cloudflare/api_token.gpg" ]]; then
+        vault_status="${GREEN}Populated via pass (ai-agents/cloudflare)${RESET}"
+    elif command -v passage &>/dev/null || command -v pass &>/dev/null; then
+        vault_status="${YELLOW}Installed (ai-agents/cloudflare not set)${RESET}"
     fi
-    printf "%-26s: %b\n" "Password Store (pass)" "$pass_status"
+    printf "%-26s: %b\n" "Vault (passage/pass)" "$vault_status"
 
     # Check Wrangler CLI
     local wrangler_status="${YELLOW}Not Installed${RESET}"
@@ -432,19 +433,34 @@ apply_cloudflare() {
     fi
     echo ""
 
-    # Save to Vault via cred CLI (or pass fallback)
+    # Save to Vault via cred CLI (passage default, with passage/pass fallbacks)
     if command -v cred &>/dev/null && [[ -n "$token" ]]; then
         printf '%s' "$token" | cred set cloudflare/api_token &>/dev/null || true
         if [[ -n "$account_id" ]]; then
             printf '%s' "$account_id" | cred set cloudflare/account_id &>/dev/null || true
         fi
         log_success "Synced credentials to vault via cred (ai-agents/cloudflare)"
-    elif command -v pass &>/dev/null && [[ -n "$token" ]]; then
-        echo "$token" | pass insert -f -m ai-agents/cloudflare/api_token &>/dev/null || true
+    elif command -v passage &>/dev/null && [[ -n "$token" ]]; then
+        printf '%s\n' "$token" | passage insert -f -m ai-agents/cloudflare/api_token &>/dev/null || true
         if [[ -n "$account_id" ]]; then
-            echo "$account_id" | pass insert -f -m ai-agents/cloudflare/account_id &>/dev/null || true
+            printf '%s\n' "$account_id" | passage insert -f -m ai-agents/cloudflare/account_id &>/dev/null || true
+        fi
+        log_success "Synced credentials to passage vault (ai-agents/cloudflare)"
+    elif command -v pass &>/dev/null && [[ -n "$token" ]]; then
+        printf '%s\n' "$token" | pass insert -f -m ai-agents/cloudflare/api_token &>/dev/null || true
+        if [[ -n "$account_id" ]]; then
+            printf '%s\n' "$account_id" | pass insert -f -m ai-agents/cloudflare/account_id &>/dev/null || true
         fi
         log_success "Synced credentials to password store (ai-agents/cloudflare)"
+    fi
+
+    # Inject into macOS launchctl (in-memory only, zero disk files)
+    if command -v launchctl &>/dev/null && [[ -n "$token" ]]; then
+        launchctl setenv CLOUDFLARE_API_TOKEN "$token"
+        if [[ -n "$account_id" ]]; then
+            launchctl setenv CLOUDFLARE_ACCOUNT_ID "$account_id"
+        fi
+        log_success "Injected Cloudflare credentials into macOS launchctl"
     fi
 
     # Verify MCP config
